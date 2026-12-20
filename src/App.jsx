@@ -389,6 +389,55 @@ function GraphCanvas({ graph, onNodeClick }) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// GRAPH PIPELINES  (which backend route the Graph tab calls)
+// ═══════════════════════════════════════════════════════════════════════════
+const GRAPH_PIPELINES = [
+  { id:'single',     label:'Method 1: structured prompting',          endpoint:'/generate-graph' },
+  { id:'pseudocode', label:'Methods 1+2: + pseudocode',               endpoint:'/generate-graph-pseudocode' },
+  { id:'multiagent', label:'Methods 1+2+3+4: multi-agent + feedback', endpoint:'/generate-graph-multiagent' },
+]
+
+// Pseudocode and multi-agent details returned by the backend. Renders nothing for the plain route.
+function RunDetails({ graph }) {
+  const p = graph.pipeline
+  if (!graph.pseudocode && !p) return null
+  return (
+    <>
+      <div style={S.divider}/>
+      {graph.pseudocode && (
+        <details>
+          <summary style={{...S.slabel, cursor:'pointer', marginBottom:0}}>Pseudocode ({graph.pseudocode_status})</summary>
+          <pre style={{whiteSpace:'pre-wrap', fontSize:10, margin:'6px 0 0'}}>{graph.pseudocode}</pre>
+        </details>
+      )}
+      {p && (
+        <div>
+          <p style={S.slabel}>MULTI-AGENT RUN</p>
+          <span style={S.algoBadge(p.status==='passed' ? '#10d9a0' : '#f59e0b')}>{p.status}</span>
+          <div style={{fontSize:11, color:'#444', marginTop:6}}>Attempts: {p.attempts} (max retries {p.max_retries})</div>
+          {p.classification && (
+            <div style={{fontSize:11, color:'#444', marginTop:3}}>
+              {p.classification.algorithm} · {p.classification.data_source} · {p.classification.input_format}
+            </div>
+          )}
+          {p.violations.map(v => (
+            <div key={v.code} style={{fontSize:10, color:'#f87171', marginTop:3}} title={v.message}>✕ {v.code}</div>
+          ))}
+          <details style={{marginTop:6}}>
+            <summary style={{fontSize:11, cursor:'pointer'}}>Stage trace</summary>
+            {p.trace.map((r, i) => (
+              <div key={i} style={{fontFamily:'monospace', fontSize:10, color:'#666'}}>
+                {r.attempt} · {r.stage} · {r.tokens} tok · {r.seconds}s
+              </div>
+            ))}
+          </details>
+        </div>
+      )}
+    </>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // MAIN APP
 // ═══════════════════════════════════════════════════════════════════════════
 export default function App() {
@@ -401,6 +450,7 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [status,  setStatus]  = useState(null)
   const [selNode, setSelNode] = useState(null)
+  const [pipeline, setPipeline] = useState('single')  // which backend route the Graph tab calls
 
   // === Example loaders ===
   const chartExample = `In the Computer Science class for Masters degree, there are 12 students: 1 from Indonesia, 1 from Russia, 1 from Japan, 3 from Africa, 1 from Slovakia, and the rest are from China.`
@@ -426,11 +476,15 @@ Find shortest path from A to E using Dijkstra algorithm.`
     if (trimmed.split(/\s+/).length < 5) { setStatus({ t:'error', msg:'Input too short. Add more detail.' }); return }
 
     setLoading(true)
-    setStatus({ t:'loading', msg:`Generating ${tab}…` })
+    setStatus({ t:'loading', msg: tab==='graph' && pipeline==='multiagent'
+      ? 'Running the agents… this can take a while' : `Generating ${tab}…` })
     setSelNode(null)
 
     try {
-      const endpoint = tab === 'chart' ? '/generate-chart' : '/generate-graph'
+      const endpoint = tab === 'chart'
+        ? '/generate-chart'
+        : GRAPH_PIPELINES.find(p => p.id === pipeline).endpoint
+
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type':'application/json' },
@@ -452,14 +506,14 @@ Find shortest path from A to E using Dijkstra algorithm.`
         setGraph(data.graph)
         setChart(null)
         const g = data.graph
-        setStatus({ t:'ok', msg:`${g.graph_type} · ${g.nodes.length} nodes · ${g.edges.length} edges · ${data.tokens_used} tokens` })
+        setStatus({ t:'ok', msg:`${g.graph_type} · ${g.nodes.length} nodes · ${g.edges.length} edges · ${data.tokens_used} tokens${g.pipeline ? ` · ${g.pipeline.status}, ${g.pipeline.attempts} attempt(s)` : ''}` })
       }
     } catch (err) {
       setStatus({ t:'error', msg: err.message })
     } finally {
       setLoading(false)
     }
-  }, [text, tab])
+  }, [text, tab, pipeline])
 
   const clearAll = () => {
     setText(''); setChart(null); setGraph(null)
@@ -522,6 +576,16 @@ Find shortest path from A to E using Dijkstra algorithm.`
             <div style={S.status(status.t)}>
               {status.t==='loading'?'':status.t==='error'?'✕ ':'✓ '}{status.msg}
             </div>
+          )}
+
+          {tab==='graph' && (
+            <label style={{ fontSize: 12 }}>
+              <span style={{...S.slabel, display:'block'}}>PIPELINE</span>
+              <select value={pipeline} onChange={e => setPipeline(e.target.value)}
+                      style={{ width:'100%', padding:6, fontSize:12 }}>
+                {GRAPH_PIPELINES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
+            </label>
           )}
 
           {/* Buttons */}
@@ -685,6 +749,8 @@ Find shortest path from A to E using Dijkstra algorithm.`
                 )}
               </div>
             )}
+
+            <RunDetails graph={graph}/>
 
             <div style={S.divider}/>
 
